@@ -960,12 +960,35 @@ fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
                     })?
             };
         }
-        Ok((
+        let mut bars = (
             edge!("getSystemWindowInsetLeft"),
             edge!("getSystemWindowInsetTop"),
             edge!("getSystemWindowInsetRight"),
             edge!("getSystemWindowInsetBottom"),
-        ))
+        );
+        // Camera/notch cutouts can move to a side in landscape. Older Android
+        // releases have no DisplayCutout API; preserve their system-bar result.
+        let cutout = env.call_method(&insets, jni::jni_str!("getDisplayCutout"),
+            jni::jni_sig!("()Landroid/view/DisplayCutout;"), &[]).and_then(|v| v.l());
+        match cutout {
+            Ok(cutout) if !cutout.is_null() => {
+                macro_rules! cutout_edge {
+                    ($name:literal, $edge:expr) => {
+                        match env.call_method(&cutout, jni::jni_str!($name), jni::jni_sig!("()I"), &[]).and_then(|v| v.i()) {
+                            Ok(value) => $edge = $edge.max(value),
+                            Err(_) => { env.exception_clear(); }
+                        }
+                    };
+                }
+                cutout_edge!("getSafeInsetLeft", bars.0);
+                cutout_edge!("getSafeInsetTop", bars.1);
+                cutout_edge!("getSafeInsetRight", bars.2);
+                cutout_edge!("getSafeInsetBottom", bars.3);
+            }
+            Err(_) => { env.exception_clear(); }
+            _ => {}
+        }
+        Ok(bars)
     })
     .ok()
 }
